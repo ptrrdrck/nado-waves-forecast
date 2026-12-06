@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Lab: pager</title>
+<style>
+/* VOICE: a bench instrument, plain and legible.
+   IDEA: the real page's two tabs as two pages side by side, swiped by the browser itself.
+   PICTURE: page A blue-tinted, page B orange, each with the kinds of control the real page has.
+   COLOUR and TYPE: the page's paper and ink; the tints tell the pages apart.
+   LAYOUT: one column at the phone page's width, in each of two full-screen pages. */
+:root{color-scheme:light dark;--paper:light-dark(#f3f1ec,#111417);--card:light-dark(#fff,#1b2025);
+  --ink:light-dark(#15181b,#e8e6e1);--soft:light-dark(#5d646b,#9aa2aa);--line:light-dark(#dcd8cf,#2c333a);
+  --a:light-dark(#e3eefc,#16283d);--b:light-dark(#fde9da,#3a2416)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--paper);color:var(--ink);
+  font:16px/1.45 system-ui,-apple-system,sans-serif}
+/* The pager: the browser's own sideways scroll, a page at a time. */
+.pager{position:fixed;inset:0;display:flex;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;
+  scrollbar-width:none}
+.pager::-webkit-scrollbar{display:none}
+.pane{flex:0 0 100%;height:100%;overflow-y:auto;overflow-x:hidden;scroll-snap-align:start;scroll-snap-stop:always;padding:0 16px 48px}
+:root.topbar .pane{padding-top:62px}
+.wrap{max-width:560px;margin:0 auto;display:flex;flex-direction:column;gap:18px;padding-top:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:13px}
+.pane.a .tint{background:var(--a)}.pane.b .tint{background:var(--b)}
+h1{font-size:22px;line-height:1.1;margin:0 0 6px}
+p{margin:0 0 8px}
+.small{font-size:13px;color:var(--soft)}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+button{font:600 15px/1 system-ui,sans-serif;min-height:44px;padding:0 14px;border-radius:10px;
+  border:1px solid var(--line);background:var(--paper);color:var(--ink)}
+button[aria-pressed=true]{background:var(--ink);color:var(--paper)}
+.tabs{display:flex;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:3px;position:relative}
+.tabs button{flex:1;border:0;background:none;border-radius:9px;position:relative;z-index:1}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--paper)}
+/* The bar that stays on top: one bar, its highlight following the pages. */
+.top{position:fixed;left:0;right:0;top:0;z-index:5;padding:9px 16px 0;background:var(--paper);display:none}
+:root.topbar .top{display:block}
+:root.topbar .pane .tabs{display:none}
+.top .tabs{max-width:560px;margin:0 auto}
+.top .tabs button[aria-selected]{background:none;color:inherit}
+.thumb{position:absolute;top:3px;bottom:3px;left:3px;width:calc(50% - 3px);border-radius:9px;background:var(--ink)}
+.top .tabs button.on{color:var(--paper)}
+.scrub{height:56px;border-radius:8px;background:var(--line);position:relative;touch-action:pan-y;
+  display:flex;align-items:center;justify-content:center;font-weight:600;-webkit-user-select:none;user-select:none}
+.scrub i{position:absolute;top:0;bottom:0;width:2px;background:var(--ink);left:50%}
+.strip{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;overscroll-behavior-x:contain;scrollbar-width:none}
+.strip div{flex:none;width:88px;height:56px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  font-weight:700;scroll-snap-align:start;background:var(--line)}
+.mapbox{height:150px;border-radius:8px;background:linear-gradient(135deg,#2a6f9e,#173d5a);color:#fff;
+  display:flex;align-items:center;justify-content:center;text-align:center;padding:12px;font-weight:600}
+:root.mapkeeps .mapbox{touch-action:pan-y}
+/* The document scrolls (Safari's toolbar follows it): the pager is a page-wide week strip, as tall as the page in
+   view; the page waiting beside it is held at its own place by a transform, swapped for the real scroll on landing. */
+:root.doc,:root.doc body{height:auto;overflow:visible}
+:root.doc .pager{position:relative;inset:auto;overflow-y:hidden;align-items:flex-start}
+:root.doc .pane{height:auto;overflow:visible;overflow-x:clip}
+#log{font:12.5px/1.4 ui-monospace,Menlo,monospace;white-space:pre-wrap;margin:0;max-height:30vh;overflow:auto}
+.filler{height:130px;display:flex;align-items:center;justify-content:center;color:var(--soft)}
+</style>
+</head>
+<body>
+<div class="top"><nav class="tabs" id="toptabs"><span class="thumb" id="thumb"></span>
+  <button data-to="0" class="on">Page A</button><button data-to="1">Page B</button></nav></div>
+<div class="pager" id="pager"></div>
+<script>
+{
+const $ = (id) => document.getElementById(id);
+const root = document.documentElement, pager = $("pager");
+const MS = 240, EASE = [.05, .7, .1, 1];
+let TAP = "ease";
+const lines = [];
+const stamp = () => new Date().toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
+
+function pane(i) {
+  const name = i ? "B" : "A";
+  const extra = i ? 2 : 6;   // B is shorter, so each page's own scroll shows
+  return `<section class="pane ${i ? "b" : "a"}" data-i="${i}"><div class="wrap">
+    <nav class="tabs"><button data-to="0" aria-selected="${!i}">Page A</button><button data-to="1" aria-selected="${!!i}">Page B</button></nav>
+    <section class="card tint"><h1>Page ${name}</h1>
+      <p>Swipe sideways <b>anywhere</b>: over this text, a button, the gutter. The browser itself moves the
+        page, as the week strip moves its days. Scroll down, then swipe: each page keeps its own place.</p>
+      <p class="small">Scroll down: Safari's toolbar should shrink, as it does on the live page. Tap the clock at the
+        top of the screen to come back up. Compare with <a href="plain.html">a plain page</a>, the control.</p></section>
+    ${i ? "" : `<section class="card">
+      <p><b>A tab tap</b> moves by:</p>
+      <div class="row" data-set="tap"><button data-v="ease" aria-pressed="true">The page's 240 ms ease</button>
+        <button data-v="smooth">Safari's own smooth scroll</button></div>
+      <p style="margin-top:10px"><b>The tab bar</b>:</p>
+      <div class="row" data-set="bar"><button data-v="inline" aria-pressed="true">Scrolls with each page</button>
+        <button data-v="top">Stays on top</button></div>
+      <p style="margin-top:10px"><b>Up and down</b>:</p>
+      <div class="row" data-set="scroll"><button data-v="pane" aria-pressed="true">Each page scrolls itself</button>
+        <button data-v="doc">The whole document scrolls</button></div>
+      <p class="small" style="margin-top:6px">“Whole document” is the way that keeps Safari's toolbar shrinking
+        and the clock-tap to the top; each page should still keep its own place.</p>
+      <p style="margin-top:10px"><b>A one-finger drag on the map</b>:</p>
+      <div class="row" data-set="map"><button data-v="swipes" aria-pressed="true">Swipes the page</button>
+        <button data-v="keeps">Doesn't</button></div>
+    </section>`}
+    <section class="card"><p><b>Buttons</b> — tap them, and swipe starting on one:</p>
+      <div class="row">${[1, 2, 3].map((n) => `<button data-count>Tap ${n}: 0</button>`).join("")}</div></section>
+    <section class="card"><p><b>A chart</b> — dragging sideways here reads it and never swipes:</p>
+      <div class="scrub"><i></i><span>drag to read</span></div></section>
+    <section class="card"><p><b>A strip</b> — it scrolls on its own; at its end the page stays put:</p>
+      <div class="strip">${Array.from({length: 9}, (_, k) => `<div>${name}${k + 1}</div>`).join("")}</div></section>
+    <section class="card"><div class="mapbox">A map: one finger passes through to the page, as the real map's does</div></section>
+    <section class="card"><div class="row" style="justify-content:space-between;margin-bottom:8px"><b>Log</b>
+      <span class="row"><button data-copy>Copy</button></span></div><pre class="log"></pre></section>
+    ${Array.from({length: extra}, (_, k) => `<section class="card filler">Page ${name}, card ${k + 1}</section>`).join("")}
+  </div></section>`;
+}
+pager.innerHTML = pane(0) + pane(1);
+const panes = [...pager.querySelectorAll(".pane")];
+
+function log(s) {
+  lines.push(`${stamp()} ${s}`);
+  pager.querySelectorAll(".log").forEach((l) => { l.textContent = lines.join("\n"); l.scrollTop = l.scrollHeight; });
+}
+const W = () => pager.clientWidth;
+const at = () => pager.scrollLeft / W();
+
+// The highlight of the bar on top follows the pages as they move.
+function thumb() {
+  const f = Math.max(0, Math.min(1, at()));
+  $("thumb").style.transform = `translateX(${f * 100}%)`;
+  $("toptabs").querySelectorAll("button").forEach((b, i) => b.classList.toggle("on", Math.round(f) === i));
+}
+let settleT = null, PAGE = 0, DOC = false;
+const mem = [0, 0];      // DOC: each page's own place in the document's scroll
+const place = (q) => { panes[q].style.transform = q === PAGE ? "" : `translateY(${scrollY - mem[q]}px)`; };
+function docFit() {
+  pager.style.height = panes[PAGE].offsetHeight + "px";
+  place(0); place(1);
+}
+// Landed on p: the transform it arrived with becomes the document's scroll, in one task, so nothing moves.
+function docSwap(p) {
+  const q = PAGE;
+  mem[q] = scrollY;
+  PAGE = p;
+  pager.style.height = panes[p].offsetHeight + "px";
+  const y = Math.max(0, Math.min(mem[p], document.documentElement.scrollHeight - innerHeight));
+  panes[p].style.transform = "";
+  panes[q].style.transform = `translateY(${y - mem[q]}px)`;
+  scrollTo(0, y);
+  mem[p] = y;
+}
+function settled() {
+  const p = Math.round(at());
+  if (p === PAGE || Math.abs(pager.scrollLeft - p * W()) > 1) return;
+  const was = PAGE;
+  if (DOC) docSwap(p); else PAGE = p;
+  const own = (i) => Math.round(DOC ? (i === PAGE ? scrollY : mem[i]) : panes[i].scrollTop);
+  log(`settled on Page ${p ? "B" : "A"} · its place ${own(p)} px · the other's ${own(was)} px`);
+}
+// Any touch or scroll of the document lands a page that has stopped first, so nothing waits on a timer.
+addEventListener("scroll", () => { if (!DOC) return; settled(); mem[PAGE] = scrollY; place(1 - PAGE); }, {passive: true});
+addEventListener("touchstart", () => { if (DOC) { settled(); place(1 - PAGE); } }, {passive: true, capture: true});
+pager.addEventListener("scroll", () => { thumb(); clearTimeout(settleT); settleT = setTimeout(settled, 160); }, {passive: true});
+pager.addEventListener("scrollend", () => { clearTimeout(settleT); settled(); });
+
+// A tab tap: the page's ease, stepped frame by frame with the snap off, turned back by a tap mid-run.
+const bez = (t) => {     // cubic-bezier(.05,.7,.1,1): solve x(s) = t, return y(s)
+  const [x1, y1, x2, y2] = EASE, c = (a, b, s) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3;
+  let lo = 0, hi = 1;
+  for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (c(x1, x2, m) < t) lo = m; else hi = m; }
+  return c(y1, y2, (lo + hi) / 2);
+};
+let RUN = null;
+function go(to) {
+  const target = to * W();
+  if (TAP === "smooth" || matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    pager.scrollTo({left: target, behavior: TAP === "smooth" ? "smooth" : "auto"});
+    return;
+  }
+  if (RUN) cancelAnimationFrame(RUN.raf);
+  const from = pager.scrollLeft, dist = Math.abs(target - from);
+  if (dist < 1) return;
+  const ms = RUN ? Math.max(140, MS * dist / W()) : MS;   // turned back: from where it is
+  pager.style.scrollSnapType = "none";
+  const t0 = performance.now();
+  const run = RUN = {raf: 0};
+  const step = (now) => {
+    const t = Math.min(1, (now - t0) / ms);
+    pager.scrollLeft = from + (target - from) * bez(t);
+    if (t < 1) run.raf = requestAnimationFrame(step);
+    else { pager.style.scrollSnapType = ""; RUN = null; settled(); }
+  };
+  run.raf = requestAnimationFrame(step);
+}
+document.addEventListener("click", (e) => {
+  const tab = e.target.closest(".tabs button"); if (tab) { go(+tab.dataset.to); return; }
+  const n = e.target.closest("[data-count]");
+  if (n) { const k = +n.textContent.split(": ")[1] + 1; n.textContent = n.textContent.replace(/: \d+$/, `: ${k}`); log(`tapped a button (${k})`); return; }
+  const set = e.target.closest("[data-set] button");
+  if (set) {
+    const box = set.parentElement, kind = box.dataset.set, v = set.dataset.v;
+    box.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", String(b === set)));
+    if (kind === "tap") TAP = v;
+    if (kind === "bar") { root.classList.toggle("topbar", v === "top"); thumb(); }
+    if (kind === "map") root.classList.toggle("mapkeeps", v === "keeps");
+    if (kind === "scroll") {
+      DOC = v === "doc";
+      root.classList.toggle("doc", DOC);
+      pager.style.scrollSnapType = "none"; pager.scrollLeft = 0; pager.style.scrollSnapType = "";
+      PAGE = 0; mem[0] = mem[1] = 0;
+      panes.forEach((x) => { x.style.transform = ""; x.scrollTop = 0; });
+      pager.style.height = "";
+      scrollTo(0, 0);
+      if (DOC) docFit();
+      thumb();
+    }
+    log(`${kind}: ${v}`);
+    return;
+  }
+  if (e.target.closest("[data-copy]")) {
+    const text = `Pager test · ${navigator.userAgent}\nwidth ${innerWidth}\n` + lines.join("\n");
+    navigator.clipboard.writeText(text).then(() => log("copied"), () => log("copy refused"));
+  }
+});
+// The chart: a sideways drag reads it.
+pager.querySelectorAll(".scrub").forEach((s) => {
+  const read = (e) => {
+    const r = s.getBoundingClientRect(), f = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+    s.querySelector("i").style.left = `${f * 100}%`;
+    s.querySelector("span").textContent = `reading ${Math.round(f * 100)}`;
+  };
+  s.addEventListener("pointerdown", (e) => { s.setPointerCapture(e.pointerId); read(e); });
+  s.addEventListener("pointermove", (e) => { if (s.hasPointerCapture(e.pointerId)) read(e); });
+});
+pager.querySelectorAll(".strip").forEach((s) => { s.scrollLeft = 2 * 96; });
+addEventListener("resize", () => { pager.scrollLeft = PAGE * W(); thumb(); if (DOC) docFit(); });
+log(`opened · width ${innerWidth} · scrollend ${"onscrollend" in window ? "yes" : "no"}`);
+// The lab opens on the way under test: the whole document scrolls.
+if (location.hash !== "#pane") pager.querySelector('[data-set=scroll] [data-v=doc]').click();
+}
+</script>
+</body>
+</html>
