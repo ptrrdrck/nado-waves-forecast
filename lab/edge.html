@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Lab: under the status bar</title>
+<style>
+/* Lab-only diagnostic (nado-waves item 41, step 2, clip 3): what Safari
+   draws under the status bar while a native sideways scroller brings a page
+   in. Two pages in a pager built as the app's is (lifted past the top of the
+   document, snap a page at a time). Each page is striped every 10 px and
+   numbered every 20 px in its own coordinates, so the rows under the clock
+   can be read off at any moment: A blue, B orange. */
+*{box-sizing:border-box}
+html,body{margin:0;background:#101418;color:#eee;font:13px/1.2 ui-monospace,Menlo,monospace;
+  -webkit-text-size-adjust:100%;-webkit-tap-highlight-color:transparent}
+body{padding:0 0 48px}
+.wrap{padding-top:calc(18px + env(safe-area-inset-top,0px) + 48px + 18px)}
+.bar{position:fixed;z-index:20;top:calc(18px + env(safe-area-inset-top,0px));left:16px;right:16px;height:48px;
+  border-radius:10px;background:#1b232b;border:1px solid #2c3842;display:flex;align-items:center;justify-content:center;
+  font-weight:700;letter-spacing:.08em}
+body.nobar .bar{display:none}
+.pager{display:flex;align-items:flex-start;overflow-x:auto;overflow-y:hidden;scroll-snap-type:x mandatory;
+  overscroll-behavior-x:contain;scrollbar-width:none;margin-top:calc(-20px - 200px);margin-bottom:-20px}
+.pager::-webkit-scrollbar{display:none}
+.page{flex:0 0 100%;min-width:0;padding:calc(20px + 200px) 0 20px;scroll-snap-align:start;scroll-snap-stop:always;
+  overflow-x:clip}
+.sheet{position:relative;height:3200px;margin-top:-298px}
+#a .sheet{background:repeating-linear-gradient(#1d4f7a 0 10px,#2f73ad 10px 20px)}
+#b .sheet{background:repeating-linear-gradient(#8a3d12 0 10px,#d0651f 10px 20px)}
+.sheet span{position:absolute;left:8px;font-size:11px;line-height:10px;color:#fff}
+.sheet span:nth-child(2n){left:auto;right:8px}
+.sheet b{position:absolute;left:50%;transform:translateX(-50%);font-size:44px;line-height:1;color:#fff;
+  text-shadow:0 2px 6px #000}
+#ctl{position:fixed;z-index:30;left:6px;right:6px;bottom:calc(6px + env(safe-area-inset-bottom,0px));
+  background:rgba(20,20,20,.9);border-radius:8px;padding:6px;display:flex;flex-direction:column;gap:5px}
+#ctl div{display:flex;flex-wrap:wrap;gap:5px}
+#ctl button{font:inherit;padding:5px 8px;border-radius:5px;border:0;background:#444;color:#fff}
+#ctl pre{margin:0;white-space:pre-wrap;max-height:22vh;overflow:auto}
+</style>
+</head>
+<body>
+<div class="bar">TAB BAR</div>
+<div class="wrap">
+  <div class="pager" id="pager">
+    <div class="page" id="a"><div class="sheet"></div></div>
+    <div class="page" id="b"><div class="sheet"></div></div>
+  </div>
+</div>
+<div id="ctl">
+  <div>
+    <button data-k="doc"></button><button data-k="hold"></button><button data-k="bar"></button>
+    <button data-k="nudge"></button><button data-k="copy">Copy</button>
+  </div>
+  <pre></pre>
+</div>
+<script>
+// The sheets start 298 px above the page's top, past the document's top.
+// Rows are numbered in the document's coordinates as the page lies unheld
+// (row 0 = the document's top); held, B is shifted up by HOLD less scrollY,
+// as the app holds a page whose own place is HOLD. B stays held when it is
+// swiped in: this page has no landing swap, so what shows under the clock
+// on B is what the slide drew there.
+const HOLD = 500, lines = [];
+const q = new URLSearchParams(location.search);
+const st = { doc: q.get("doc") || "top", hold: q.get("hold") || "held", bar: q.get("bar") || "on", nudge: q.get("nudge") || "none" };
+for (const id of ["a", "b"]) {
+  const sh = document.querySelector(`#${id} .sheet`);
+  const top0 = Math.round(sh.getBoundingClientRect().top + scrollY);
+  let html = "";
+  for (let y = ((-top0 % 20) + 20) % 20; y < 3200; y += 20) html += `<span style="top:${y - 5}px">${id.toUpperCase()} ${y + top0}</span>`;
+  for (let y = 360; y < 3200; y += 400) html += `<b style="top:${y}px">${id.toUpperCase()}</b>`;
+  sh.innerHTML = html;
+}
+const pager = document.getElementById("pager"), pre = document.querySelector("#ctl pre");
+const say = (s) => { lines.push(s); pre.textContent = lines.join("\n"); pre.scrollTop = pre.scrollHeight; };
+const safeTop = () => {
+  const p = document.createElement("div");
+  p.style.cssText = "position:fixed;top:0;height:env(safe-area-inset-top,0px)";
+  document.body.append(p); const h = p.getBoundingClientRect().height; p.remove(); return h;
+};
+// B held as the app holds its waiting page: by `top`, as if the document
+// were scrolled to HOLD while it is at scrollY.
+function place() {
+  const b = document.getElementById("b"), held = st.hold === "held";
+  b.style.position = held ? "relative" : "";
+  b.style.top = held ? `${scrollY - HOLD}px` : "";
+}
+function paint() {
+  document.querySelector('[data-k="doc"]').textContent = "Doc: " + (st.doc === "top" ? "TOP" : "300");
+  document.querySelector('[data-k="hold"]').textContent = "B: " + (st.hold === "held" ? "HELD 500" : "natural");
+  document.querySelector('[data-k="bar"]').textContent = "Bar: " + st.bar;
+  document.querySelector('[data-k="nudge"]').textContent = "On settle: " + st.nudge;
+  document.body.classList.toggle("nobar", st.bar === "off");
+  const u = new URL(location.href);
+  for (const k of Object.keys(st)) u.searchParams.set(k, st[k]);
+  history.replaceState(null, "", u);
+}
+function setDoc() { scrollTo(0, st.doc === "top" ? 0 : 300); place(); }
+document.getElementById("ctl").addEventListener("click", (e) => {
+  const k = e.target.dataset && e.target.dataset.k;
+  if (k === "doc") { st.doc = st.doc === "top" ? "300" : "top"; setDoc(); }
+  else if (k === "hold") { st.hold = st.hold === "held" ? "natural" : "held"; place(); }
+  else if (k === "bar") { st.bar = st.bar === "on" ? "off" : "on"; }
+  else if (k === "nudge") { st.nudge = { none: "repaint", repaint: "scroll1", scroll1: "none" }[st.nudge]; }
+  else if (k === "copy") {
+    const t = `${navigator.userAgent}\n${innerWidth}x${innerHeight} screen ${screen.width}x${screen.height} safe-top ${safeTop()}\n` + lines.join("\n");
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => (e.target.textContent = "Copied"), () => {});
+    return;
+  } else return;
+  paint();
+  say(`-- doc ${st.doc}, B ${st.hold}, bar ${st.bar}, on settle ${st.nudge}`);
+});
+// Each stop of the pager: which page, where the document is, and the nudge.
+let quiet = 0, at = 0;
+pager.addEventListener("scroll", () => {
+  clearTimeout(quiet);
+  quiet = setTimeout(() => {
+    const p = Math.round(pager.scrollLeft / pager.clientWidth);
+    if (Math.abs(pager.scrollLeft - p * pager.clientWidth) > 1 || p === at) return;
+    at = p;
+    if (st.nudge === "repaint") {
+      const s = document.querySelector("#b .sheet");
+      s.style.outline = s.style.outline ? "" : "1px solid transparent";
+    } else if (st.nudge === "scroll1") {
+      scrollBy(0, scrollY > 0 ? -1 : 1);
+    }
+    say(`stop on ${p ? "B" : "A"} | scrollY ${scrollY} | B top ${document.getElementById("b").style.top || "—"} | nudge ${st.nudge}`);
+  }, 160);
+}, { passive: true });
+addEventListener("scroll", () => { if (Math.round(pager.scrollLeft / pager.clientWidth) === 0) place(); }, { passive: true });
+paint();
+setDoc();
+say(`safe-top ${safeTop()} px, innerHeight ${innerHeight}. Swipe A to B and back; watch the rows under the clock.`);
+</script>
+</body>
+</html>

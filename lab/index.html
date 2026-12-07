@@ -1806,8 +1806,10 @@ body.chart-maxed::before{content:"";position:fixed;inset:0;z-index:29;
    `pan-y`, the week strip `contain`, the play bars `none`). The document
    still scrolls up and down, so Safari's toolbar shrinks and a tap on the
    clock goes to the top: the pager is as tall as the tab in view
-   (`pagerFit`), and the tab waiting beside it is held at its own place by a
-   transform (`pagerPlace`). The pager runs the screen's full width, so a
+   (`pagerFit`), and the tab waiting beside it is held at its own place by
+   `top` (`pagerPlace`; not a transform, owner's recording, 2026-12-06: as
+   a layer of its own the Week strip's days were drawn 1.7 px low until
+   landing). The pager runs the screen's full width, so a
    swipe can start in the gutters and the whole page moves; each child keeps
    the column it had (`--col`, the width `.wrap` had). Each page is closed
    sideways (`overflow-x: clip`), or its own overflow would take the swipe.
@@ -1844,14 +1846,23 @@ body.chart-maxed::before{content:"";position:fixed;inset:0;z-index:29;
 :root:not([data-layout="console"]) .page{display:flex;flex-direction:column;gap:18px;flex:0 0 100%;
   min-width:0;padding:20px 16px;padding-top:calc(20px + var(--pg-lift));overflow-x:clip;
   scroll-snap-align:start;scroll-snap-stop:always}
-/* The tab bar stays on top (owner's call): sticky at the place it has at the
+/* The tab bar stays on top (owner's call): fixed at the place it has at the
    top of the page, so the first screen is as it was; nothing round it, so
    the pages show about it as they scroll and slide (owner's call, 2026-12-06,
-   over a band of paper to the screen's sides). Its highlight is one thumb
+   over a band of paper to the screen's sides). Fixed, not sticky (owner's
+   call, 2026-12-07): sticky, iOS lost it for two frames when the landing
+   scrolled the document; fixed, it stays put while the page bounces at the
+   top. Its room in the column is kept by `.wrap`'s padding while it shows
+   (the log-first gate hides it and takes its place), at its own height,
+   worked out rather than measured (`--tabs-h`: border, padding, the
+   label's padding and line). Its highlight is one thumb
    that follows the pages as they move (`pagerThumb`); a label takes the
    pick's ink once the thumb is more than half under it. */
-:root:not([data-layout="console"]) nav.tabs{position:sticky;top:calc(18px + env(safe-area-inset-top,0px));
-  z-index:20}
+:root{--tabs-h:calc(2px + 6px + 18px + 15px * 1.5)}
+:root:not([data-layout="console"]) .wrap > nav.tabs{position:fixed;top:calc(18px + env(safe-area-inset-top,0px));
+  left:0;right:0;width:calc(100% - 32px);height:var(--tabs-h);z-index:20}
+:root:not([data-layout="console"]) .wrap:has(> nav.tabs:not([hidden])){
+  padding-top:calc(18px + env(safe-area-inset-top,0px) + var(--tabs-h) + 18px)}
 nav.tabs{position:relative}
 .tab-thumb{display:none}
 :root:not([data-layout="console"]) .tab-thumb{display:block;position:absolute;top:3px;bottom:3px;left:3px;
@@ -10709,9 +10720,9 @@ function enterMode(mode, draw = true) {
 // browser's own sideways scroll (`#pager`, CSS "THE PAGER"); a swipe is the
 // browser's, a tab tap steps the pages on the page's own ease. The document
 // stays the vertical scroller: the pager is as tall as the tab in view, the
-// tab waiting beside it is held at its own place by a transform, and on
-// landing that transform becomes the document's scroll in one task, so
-// nothing moves (`pagerSwap`). Each tab keeps its own place. The console has
+// tab waiting beside it is held at its own place by `top`, and on landing
+// that offset becomes the document's scroll in one task, so nothing moves
+// (`pagerSwap`). Each tab keeps its own place. The console has
 // no pager: its tabs switch at once, as they always did.
 const PAGER_EASE = [.05, .7, .1, 1];          // FOLD_SLIDE's cubic-bezier, stepped by hand
 const PG = {
@@ -10740,9 +10751,17 @@ function pagerEase(t) {
   for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (c(x1, x2, m) < t) lo = m; else hi = m; }
   return c(y1, y2, (lo + hi) / 2);
 }
+// A page held `dy` from where it sits (`null`: let go). By `top`, not a
+// transform: a transform made the waiting page a layer of its own, which iOS
+// drew 1.7 px off in the Week strip until landing (owner's recordings,
+// 2026-12-06; `top` measured on the iPhone, 2026-12-07).
+function pagerHold(el, dy) {
+  el.style.position = dy == null ? "" : "relative";
+  el.style.top = dy == null ? "" : `${dy}px`;
+}
 // The waiting page at its own place: as if the document were scrolled to it.
 function pagerPlace(i) {
-  pageAt(i).style.transform = i === PG.at ? "" : `translateY(${scrollY - PG.mem[i]}px)`;
+  pagerHold(pageAt(i), i === PG.at ? null : scrollY - PG.mem[i]);
 }
 // The pager is as tall as the page in view; while the pages move, a screen
 // taller (`pagerMoving`).
@@ -10776,7 +10795,7 @@ function pagerSync() {
       if (PG.run) { cancelAnimationFrame(PG.run.raf); PG.run = null; }
       $("pager").style.height = "";
       $("pager").style.scrollSnapType = "";
-      PAGE_CHAINS.forEach((c, i) => { pageAt(i).style.transform = ""; pageAt(i).inert = false; });
+      PAGE_CHAINS.forEach((c, i) => { pagerHold(pageAt(i), null); pageAt(i).inert = false; });
       document.documentElement.classList.remove("paging");
       pagerFoot();
     }
@@ -10800,7 +10819,7 @@ function pagerSync() {
   pagerThumb();
   if (window.swellMapStills) window.swellMapStills();
 }
-// Landed on page p: the transform it arrived with becomes the document's
+// Landed on page p: the offset it arrived with becomes the document's
 // scroll, and the page left is held at the place it had, in one task.
 function pagerSwap(p) {
   const q = PG.at;
@@ -10808,8 +10827,8 @@ function pagerSwap(p) {
   PG.at = p;
   $("pager").style.height = `${pageAt(p).getBoundingClientRect().height}px`;
   const y = Math.max(0, Math.min(PG.mem[p], document.documentElement.scrollHeight - innerHeight));
-  pageAt(p).style.transform = "";
-  pageAt(q).style.transform = `translateY(${y - PG.mem[q]}px)`;
+  pagerHold(pageAt(p), null);
+  pagerHold(pageAt(q), y - PG.mem[q]);
   pageAt(p).inert = false;
   pageAt(q).inert = true;
   scrollTo(0, y);
@@ -13239,20 +13258,11 @@ Promise.all([
 // Lab-only landing diagnostic. Dormant unless the URL carries ?diag.
 // Per landing: each step's time, the arriving card's movement across the swap,
 // long frames in the second after, and where the Week's "on" day sits in its
-// strip before and after. Round 3 adds three switches, each kept in the URL so
-// a reload keeps it, for the glitches only the iPhone shows:
-//   tabs=fixed   the tab bar fixed in its place, not sticky (clip 4's flash)
-//   wk=hidden    the Week strip with no vertical scroll axis (clip 1's jump)
-//   place=top    the waiting page held at its place by `top`, not a transform
-// and, per landing, the Week strip's vertical overflow and scrollTop (st) on
-// the waiting page before the swap, and how far the pager reached while the
-// pages moved (its top and bottom against the screen).
+// strip before and after (the jump the owner sees on the iPhone).
 (function () {
   if (!/[?&]diag\b/.test(location.search)) return;
   const lines = [], n = { i: 0 };
-  let old = false, cur = null, reach = null;
-  const q = new URLSearchParams(location.search);
-  const sw = { tabs: q.get("tabs") === "fixed", wk: q.get("wk") === "hidden", top: q.get("place") === "top" };
+  let old = false, cur = null;
   const r1 = (x) => (x == null ? "—" : (Math.round(x * 10) / 10).toFixed(1));
   const box = document.createElement("div");
   box.id = "diag";
@@ -13260,87 +13270,20 @@ Promise.all([
     "width:min(94vw,420px);max-height:42vh;display:flex;flex-direction:column;gap:4px;padding:6px;" +
     "background:rgba(20,20,20,.88);color:#eee;font:11px/1.35 ui-monospace,Menlo,monospace;border-radius:8px";
   box.innerHTML = '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-    '<button data-k="tabs"></button><button data-k="wk"></button><button data-k="top"></button>' +
     '<button data-k="mode"></button><button data-k="copy">Copy</button><button data-k="clear">Clear</button>' +
     '<button data-k="hide">Hide</button></div><pre style="margin:0;overflow:auto;white-space:pre-wrap;flex:1"></pre>';
   box.querySelectorAll("button").forEach((b) => (b.style.cssText = "font:inherit;padding:4px 8px;border-radius:5px;border:0;background:#444;color:#fff"));
-  const pre = box.querySelector("pre"), btn = (k) => box.querySelector(`[data-k="${k}"]`);
-  const swText = () => `tabs:${sw.tabs ? "fixed" : "sticky"} wk:${sw.wk ? "hidden" : "auto"} place:${sw.top ? "top" : "transform"}`;
+  const pre = box.querySelector("pre"), modeBtn = box.querySelector('[data-k="mode"]');
   const paint = () => {
-    btn("tabs").textContent = "Tabs: " + (sw.tabs ? "FIXED" : "sticky");
-    btn("wk").textContent = "Week axis: " + (sw.wk ? "HIDDEN" : "auto");
-    btn("top").textContent = "Place: " + (sw.top ? "TOP" : "transform");
-    btn("mode").textContent = "Landing: " + (old ? "OLD (redraw)" : "new (carry)");
+    modeBtn.textContent = "Landing: " + (old ? "OLD (redraw)" : "new (carry)");
     pre.textContent = lines.join("\n");
     pre.scrollTop = pre.scrollHeight;
   };
   const say = (s) => { lines.push(s); paint(); };
-  const head = () => `${navigator.userAgent}\n${innerWidth}x${innerHeight} screen ${screen.width}x${screen.height} @${devicePixelRatio} layout=${document.documentElement.dataset.layout}`;
-  const keep = () => {
-    const u = new URL(location.href);
-    sw.tabs ? u.searchParams.set("tabs", "fixed") : u.searchParams.delete("tabs");
-    sw.wk ? u.searchParams.set("wk", "hidden") : u.searchParams.delete("wk");
-    sw.top ? u.searchParams.set("place", "top") : u.searchParams.delete("place");
-    history.replaceState(history.state, "", u);
-  };
-
-  // tabs=fixed: the bar fixed where sticky holds it (its natural place is its
-  // sticky place), a spacer keeping its room in the column.
-  const tabsApply = () => {
-    const nav = document.querySelector("nav.tabs");
-    let ph = document.getElementById("diag-tabs-ph");
-    if (!nav) return;
-    if (ph) ph.remove();
-    nav.style.position = nav.style.top = nav.style.left = nav.style.width = nav.style.margin = "";
-    if (!sw.tabs || document.documentElement.dataset.layout === "console") return;
-    const r = nav.getBoundingClientRect();
-    ph = document.createElement("div");
-    ph.id = "diag-tabs-ph";
-    ph.style.cssText = `height:${r.height}px;flex:none`;
-    nav.before(ph);
-    nav.style.position = "fixed";
-    nav.style.top = "calc(18px + env(safe-area-inset-top, 0px))";
-    nav.style.left = `${r.left}px`;
-    nav.style.width = `${r.width}px`;
-    nav.style.margin = "0";
-  };
-  addEventListener("resize", () => { if (sw.tabs) tabsApply(); });
-
-  // wk=hidden: the strip scrolls sideways only.
-  const wkStyle = document.createElement("style");
-  const wkApply = () => { wkStyle.textContent = sw.wk ? ".week-view > .week-days{overflow-y:hidden}" : ""; };
-  document.head.append(wkStyle);
-
-  // place=top: whatever the page has just set as translateY(N) becomes
-  // top: N. Run only on a page the page script has just placed.
-  const topOf = (i) => {
-    const el = pageAt(i);
-    if (sw.top) {
-      const m = /translateY\((-?[\d.e+-]+)px\)/.exec(el.style.transform);
-      el.style.transform = "";
-      el.style.position = m ? "relative" : "";
-      el.style.top = m ? `${m[1]}px` : "";
-    } else if (el.style.top) {
-      const y = parseFloat(el.style.top);
-      el.style.top = el.style.position = "";
-      el.style.transform = y ? `translateY(${y}px)` : "";
-    }
-  };
-  const place = window.pagerPlace;
-  window.pagerPlace = function (i) { place.call(this, i); topOf(i); };
-  const sync = window.pagerSync;
-  window.pagerSync = function (...a) {
-    sync.apply(this, a);
-    if (!PG.on) [0, 1].forEach((i) => { pageAt(i).style.top = pageAt(i).style.position = ""; });
-    if (sw.tabs) tabsApply();
-  };
-
+  const head = () => `${navigator.userAgent}\n${innerWidth}x${innerHeight} @${devicePixelRatio} layout=${document.documentElement.dataset.layout}`;
   box.addEventListener("click", (e) => {
     const k = e.target.dataset && e.target.dataset.k;
-    if (k === "tabs") { sw.tabs = !sw.tabs; tabsApply(); keep(); say(`-- ${swText()}`); }
-    else if (k === "wk") { sw.wk = !sw.wk; wkApply(); keep(); say(`-- ${swText()}`); }
-    else if (k === "top") { sw.top = !sw.top; [0, 1].forEach(topOf); keep(); say(`-- ${swText()}`); }
-    else if (k === "mode") { old = !old; say(`-- landing now ${old ? "OLD" : "new"}`); }
+    if (k === "mode") { old = !old; say(`-- landing now ${old ? "OLD" : "new"}`); }
     else if (k === "clear") { lines.length = 0; paint(); }
     else if (k === "hide") { box.style.display = "none"; }
     else if (k === "copy") {
@@ -13353,25 +13296,6 @@ Promise.all([
       if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, fallback); else fallback();
     }
   });
-
-  // How far the pager reaches while the pages move: its top and bottom on
-  // the screen, against the screen's own height (the iPhone shows the page
-  // under Safari's toolbar, past innerHeight).
-  const moving = window.pagerMoving;
-  window.pagerMoving = function (...a) {
-    const was = document.documentElement.classList.contains("paging");
-    const out = moving.apply(this, a);
-    if (!was) {
-      const r = $("pager").getBoundingClientRect();
-      reach = `reach ${r1(r.top)}..${r1(r.bottom)} of ${innerHeight}/${screen.height}`;
-    }
-    return out;
-  };
-
-  const strip = () => {
-    const sc = document.querySelector("#fc-page [data-week-scroll]");
-    return sc ? `wk v${r1(sc.scrollHeight - sc.clientHeight)} st${r1(sc.scrollTop)}` : "wk —";
-  };
   const week = () => {
     const day = document.querySelector("#fc-page .week-day.on");
     if (!day) return null;
@@ -13399,18 +13323,16 @@ Promise.all([
   };
   const swap = window.pagerSwap;
   window.pagerSwap = function (p) {
-    cur = { i: ++n.i, p, steps: [], t0: performance.now(), wk0: week(), c0: card(p), strip0: strip(), reach };
+    cur = { i: ++n.i, p, steps: [], t0: performance.now(), wk0: week(), c0: card(p) };
     const t = performance.now();
     swap.call(this, p);
-    [0, 1].forEach(topOf);
     cur.steps.push(`swap ${r1(performance.now() - t)}`);
   };
   ["swellMapCarry", "pagerFoot", "roseShown", "pagerFit", "show", "enterMode"].forEach(timed);
   const land = window.pagerLand;
   window.pagerLand = function (p, queued) {
-    if (!cur || cur.p !== p) cur = { i: ++n.i, p, steps: [], t0: performance.now(), wk0: week(), c0: card(p), strip0: strip(), reach };
+    if (!cur || cur.p !== p) cur = { i: ++n.i, p, steps: [], t0: performance.now(), wk0: week(), c0: card(p) };
     const rec = cur;
-    reach = null;
     if (old) {
       const mode = PAGE_CHAINS[p] === "fc" ? "forecast" : "now";
       enterMode(mode);
@@ -13437,18 +13359,15 @@ Promise.all([
         ? `week cell ${r1(rec.wk0.cell)}→${r1(wk1.cell)} (Δ${r1(wk1.cell - rec.wk0.cell)})` +
           (wks.length ? ` later ${wks.slice(0, 6).join(" ")}` : " still")
         : "week —";
-      say(`#${rec.i} →${PAGE_CHAINS[p]} ${old ? "OLD" : "new"} q=${queued || "-"} [${swText()}] | ${rec.steps.join(" ")} | ` +
+      say(`#${rec.i} →${PAGE_CHAINS[p]} ${old ? "OLD" : "new"} q=${queued || "-"} | ${rec.steps.join(" ")} | ` +
         `total ${r1(total)} ms | card Δ${r1(rec.c0 && c1 != null ? c1 - rec.c0.top : null)} px | ` +
-        `long ${long.length ? long.join(" ") : "none"} | ${wk} | ${rec.strip0} → ${strip()} | ${rec.reach || "reach —"}`);
+        `long ${long.length ? long.join(" ") : "none"} | ${wk}`);
     };
     requestAnimationFrame(tick);
   };
-  wkApply();
-  if (sw.top) [0, 1].forEach(topOf);
-  if (sw.tabs) tabsApply();
   document.body.append(box);
   paint();
-  say(`diag on [${swText()}]: swipe or tap between tabs; each landing logs one line`);
+  say("diag on: swipe or tap between tabs; each landing logs one line");
 })();
 </script>
 </body>
