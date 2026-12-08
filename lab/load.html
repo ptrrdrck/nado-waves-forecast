@@ -47,7 +47,7 @@
       (r) => { log(`fetch< ${name} ${r.status}`); return r; },
       (e) => { log(`fetch! ${name} ${e && e.message}`); throw e; });
   };
-  log(`start vis=${document.visibilityState} ${innerWidth}x${innerHeight}@${devicePixelRatio}`);
+  log(`start raf=${!/[?&]noraf\b/.test(location.search)} vis=${document.visibilityState} ${innerWidth}x${innerHeight}@${devicePixelRatio}`);
   addEventListener("touchstart", () => {
     if (seen.touch == null) { seen.touch = T(); log(`TOUCH frames=${seen.frames} maxgap=${seen.gap} | ${st()}`); }
   }, { capture: true, passive: true });
@@ -59,7 +59,9 @@
     seen.frames++;
     if (seen.touch == null) requestAnimationFrame(frame);
   };
-  requestAnimationFrame(frame);
+  // ?noraf: no frame counter, which itself keeps iOS drawing frames.
+  const raf = !/[?&]noraf\b/.test(location.search);
+  if (raf) requestAnimationFrame(frame);
   [500, 1000, 1500, 2000, 3000, 5000, 8000].forEach((ms) => setTimeout(() => {
     if (seen.touch == null) log(`snap frames=${seen.frames} maxgap=${seen.gap} vis=${document.visibilityState} | ${st()}`);
   }, ms));
