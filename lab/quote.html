@@ -13990,7 +13990,7 @@ Promise.all([
 //     and refits once at its end; "No height" leaves the ease out.
 (function () {
   const orig = {fly: window.quoteFly, fit: window.pagerFit, animate: Element.prototype.animate, timeout: window.setTimeout.bind(window)};
-  const V = {exact: false, hold: false, noHeight: false, slow: 1, tapping: false};
+  const V = {exact: false, room: false, hold: false, noHeight: false, slow: 1, tapping: false};
   const LOG = [];
   let out = null, marks = [];
   const T = () => performance.now();
@@ -14028,7 +14028,10 @@ Promise.all([
         rowOf[i] = row;
       }
       const put = (i, j) => {
-        const k = rowOf[i], x = x0 + (k ? 0 : indent) + cx.measureText(str.slice(rowStart[k], i)).width;
+        // The width to the piece's end less the piece's own width, so the
+        // kerning between it and the letter before it is counted ("Yo", "f.").
+        const k = rowOf[i], w = (a, b) => cx.measureText(str.slice(a, b)).width;
+        const x = x0 + (k ? 0 : indent) + w(rowStart[k], j) - w(i, j);
         const n = document.createElement("span");
         n.textContent = str.slice(i, j);
         n.style.font = font;
@@ -14049,9 +14052,20 @@ Promise.all([
     box.appendChild(fly);
     return bits;
   }
+  // Room: each copy padded .3em on both sides and moved back by as much, so
+  // its letters stay put and the slant (the page has no italic Archivo, so
+  // WebKit slants the upright letters) fits inside the copy's own box.
+  function room(bits) {
+    bits.forEach((b) => { b.n.style.padding = "0 .3em"; b.n.style.marginLeft = "-.3em"; });
+    return bits;
+  }
+  function flyAs(exact, roomy, box, words, letters) {
+    const bits = (exact ? flyExact : orig.fly)(box, words, letters);
+    return roomy ? room(bits) : bits;
+  }
   window.quoteFly = function (box, words, letters) {
-    marks.push([T(), "fly " + (letters ? "letters" : "words") + (V.exact ? " (exact)" : "")]);
-    return (V.exact ? flyExact : orig.fly)(box, words, letters);
+    marks.push([T(), "fly " + (letters ? "letters" : "words") + (V.exact ? " (exact)" : "") + (V.room ? " (room)" : "")]);
+    return flyAs(V.exact, V.room, box, words, letters);
   };
   const land = window.quoteLand;
   window.quoteLand = function (box, words) { marks.push([T(), "land"]); return land(box, words); };
@@ -14103,7 +14117,7 @@ Promise.all([
         if (Math.abs(r.left % 1) > 0.001) fracL++;
         if (Math.abs(r.top % 1) > 0.001) fracT++;
         if (row0 === 0) {
-          const d = r.left - (x0 + cx.measureText(s.slice(0, i)).width);
+          const d = r.left - (x0 + cx.measureText(s.slice(0, i + 1)).width - cx.measureText(s[i]).width);
           dmin = Math.min(dmin, d); dmax = Math.max(dmax, d);
         }
       }
@@ -14118,24 +14132,30 @@ Promise.all([
   function clearStill() {
     if (!still) return;
     clearInterval(still.blink);
+    (still.anims || []).forEach((a) => a.cancel());
     const box = $("quote"), w = box.querySelector("blockquote");
     land(box, w);
     w.style.color = "";
     QT.busy = false;
     still = null;
   }
-  function overlay(letters, exact, blink) {
+  function overlay(letters, exact, blink, roomy, layers) {
     const was = still && still.key;
     clearStill();
-    const key = [letters, exact, blink].join();
+    const key = [letters, exact, blink, roomy, layers].join();
     if (was === key) return;
     const box = $("quote"), w = box.querySelector("blockquote");
     if (!box || box.hidden || QT.busy) return log("busy or no quote");
     QT.busy = true;
-    const bits = (exact ? flyExact : orig.fly)(box, w, letters);
+    const bits = flyAs(exact, roomy, box, w, letters);
     const fly = box.querySelector(".qfly");
     still = {key};
-    if (blink) {
+    if (layers) {
+      // Each copy held as a moving layer, as in the Swell, for 8 s, moving
+      // by nothing; the text hidden. Look for letters cut on their right.
+      still.anims = bits.map((b) => orig.animate.call(b.n, [{transform: "translateY(0px)"}, {transform: "translateY(0.001px)"}], {duration: 8000}));
+      orig.timeout(() => { if (still && still.key === key) clearStill(); }, 8000);
+    } else if (blink) {
       // The text and the copies in turn, every half second, same ink.
       let on = false;
       still.blink = setInterval(() => { on = !on; w.style.visibility = on ? "" : "hidden"; fly.style.visibility = on ? "hidden" : ""; }, 500);
@@ -14147,14 +14167,14 @@ Promise.all([
       fly.style.color = dark ? "#c00000" : "#ff2020";
       fly.style.mixBlendMode = dark ? "screen" : "multiply";
     }
-    log(`placement: ${letters ? "letters" : "words"}, ${exact ? "exact" : "shipped"}${blink ? ", blinking 8 s" : ""}: ${bits.length} pieces`);
+    log(`placement: ${letters ? "letters" : "words"}, ${exact ? "exact" : "shipped"}${roomy ? ", room" : ""}${layers ? ", as layers 8 s" : ""}${blink ? ", blinking 8 s" : ""}: ${bits.length} pieces`);
   }
 
   // Motion: one tap, its frames logged by phase.
   function tap(name, set) {
     clearStill();
     if (QT.busy) return log("busy");
-    Object.assign(V, {exact: false, hold: false, noHeight: false}, set, {slow: $("ql-slow").checked ? 4 : 1});
+    Object.assign(V, {exact: false, room: false, hold: false, noHeight: false}, set, {slow: $("ql-slow").checked ? 4 : 1});
     const box = $("quote"), h0 = box.getBoundingClientRect().height, y0 = scrollY;
     const atEnd = Math.abs(scrollY + innerHeight - document.documentElement.scrollHeight) < 4;
     marks = [];
@@ -14213,13 +14233,15 @@ Promise.all([
 <h4>Placement (still; press again to clear)</h4>
 <div><button data-p="0,0,0">Words shipped</button><button data-p="0,1,0">Words exact</button><button data-p="1,0,0">Letters shipped</button><button data-p="1,1,0">Letters exact</button></div>
 <div><button data-p="0,0,1">Blink words shipped</button><button data-p="0,1,1">Blink words exact</button><button data-p="1,0,1">Blink letters shipped</button><button data-p="1,1,1">Blink letters exact</button></div>
-<div><button id="ql-num">Numbers</button></div>
+<div><button data-p="1,1,0,1">Letters exact + room</button><button id="ql-num">Numbers</button></div>
+<h4>Cut edges (still, 8 s; letters held as moving layers, text hidden)</h4>
+<div><button data-p="1,1,0,0,1">Layers, no room</button><button data-p="1,1,0,1,1">Layers, room</button></div>
 <h4>Motion (one tap each) <label><input type="checkbox" id="ql-slow"> slow ×4</label></h4>
-<div><button data-t="shipped">Shipped</button><button data-t="exact">Exact</button><button data-t="held">Pager held</button><button data-t="noheight">No height</button><button data-t="both">Exact + pager held</button></div>
+<div><button data-t="shipped">Shipped</button><button data-t="exact">Exact</button><button data-t="room">Exact + room</button><button data-t="roomheld">Exact + room + pager held</button><button data-t="roomnoh">Exact + room + no height</button></div>
 <h4>Log</h4><textarea id="ql-log" readonly></textarea>
 <div><button id="ql-copy">Copy log</button><button id="ql-hide">Hide panel</button></div>`;
-  const sets = {shipped: {}, exact: {exact: true}, held: {hold: true}, noheight: {noHeight: true}, both: {exact: true, hold: true}};
-  const names = {shipped: "shipped", exact: "exact", held: "pager held", noheight: "no height", both: "exact + pager held"};
+  const sets = {shipped: {}, exact: {exact: true}, room: {exact: true, room: true}, roomheld: {exact: true, room: true, hold: true}, roomnoh: {exact: true, room: true, noHeight: true}};
+  const names = {shipped: "shipped", exact: "exact", room: "exact + room", roomheld: "exact + room + pager held", roomnoh: "exact + room + no height"};
   function wire() {
     document.body.appendChild(btn);
     document.body.appendChild(panel);
@@ -14228,6 +14250,7 @@ Promise.all([
       e.stopPropagation();
       panel.hidden = !panel.hidden;
       if (!panel.hidden && !LOG.length) {
+        log("lab v2 (exact counts kerning; room; layers)");
         log(`${navigator.userAgent}`);
         log(`dpr ${devicePixelRatio}, ${innerWidth}x${innerHeight}, layout ${document.documentElement.dataset.layout || "-"}`);
         numbers();
@@ -14237,7 +14260,7 @@ Promise.all([
       e.stopPropagation();
       const b = e.target.closest("button");
       if (!b) return;
-      if (b.dataset.p) { const [l, x, k] = b.dataset.p.split(",").map(Number); overlay(!!l, !!x, !!k); }
+      if (b.dataset.p) { const [l, x, k, r, y] = b.dataset.p.split(",").map(Number); overlay(!!l, !!x, !!k, !!r, !!y); }
       else if (b.dataset.t) tap(names[b.dataset.t], sets[b.dataset.t]);
       else if (b.id === "ql-num") numbers();
       else if (b.id === "ql-hide") panel.hidden = true;
